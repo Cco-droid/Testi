@@ -51,6 +51,14 @@ class MainActivity : ComponentActivity() {
     /** Kasvatetaan aina kun tila voi muuttua (paluu sovellukseen, luvat, kirjautuminen). */
     private val refresh = mutableIntStateOf(0)
 
+    /** Käyttäjän valitsema Withings-vientitiedosto. */
+    private val pickedFile = mutableStateOf<Uri?>(null)
+
+    private val fileLauncher =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) pickedFile.value = uri
+        }
+
     private val permissionLauncher =
         registerForActivityResult(PermissionController.createRequestPermissionResultContract()) {
             refresh.intValue++
@@ -230,6 +238,15 @@ class MainActivity : ComponentActivity() {
                 Text(if (running) "Synkronoidaan…" else "Siirrä nyt")
             }
             status?.let { Text(it) }
+
+            if (state.garmin) {
+                ImportSection(
+                    context = this@MainActivity,
+                    pickedFile = pickedFile.value,
+                    onPickFile = { fileLauncher.launch(arrayOf("application/zip", "text/*", "application/octet-stream", "*/*")) },
+                    onFileHandled = { pickedFile.value = null },
+                )
+            }
 
             TextButton(onClick = { showAdvanced = !showAdvanced }) {
                 Text(if (showAdvanced) "Piilota lisäasetukset" else "Lisäasetukset")

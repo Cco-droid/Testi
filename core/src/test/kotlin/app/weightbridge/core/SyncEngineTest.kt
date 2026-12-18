@@ -70,6 +70,31 @@ class SyncEngineTest {
     }
 
     @Test
+    fun importSkipsDuplicatesAndChunks() {
+        val server = MockWebServer()
+        var uploads = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.path!!.startsWith("/consumer") -> MockResponse().setBody("""{"consumer_key":"ck","consumer_secret":"cs"}""")
+                request.path!!.startsWith("/oauth-service") -> MockResponse().setBody("""{"access_token":"g2","expires_in":3600}""")
+                else -> { uploads++; MockResponse().setResponseCode(201) }
+            }
+        }
+        server.start()
+        val settings = Settings(InMemoryStore()).apply { garminOAuth1 = GarminOAuth1("t", "s", null) }
+        val engine = SyncEngine(settings, { emptyList() }, GarminClient(OkHttpClient(), server.url("/"), server.url("/consumer")), clock = { 2_000_000_000 })
+        val data = (0 until 250).map { BodyMeasurement("csv-$it", 1_700_000_000L + it * 86_400L, 80.0) }
+        // yksi punnitus on jo Garminissa Terveysyhteyden kautta (60 s ero)
+        val inGarmin = listOf(1_700_000_000L + 10 * 86_400L + 60)
+        val sent = engine.uploadImported(data, alreadyInGarmin = inGarmin)
+        assertEquals(249, sent)
+        assertEquals(3, uploads)
+        assertEquals(0, engine.uploadImported(data, alreadyInGarmin = inGarmin))
+        assertEquals(3, uploads)
+        server.shutdown()
+    }
+
+    @Test
     fun mergesWeightAndFat() {
         val merged = MeasurementMerger.merge(
             listOf(WeightSample("a", 1000, 80.0, "withings"), WeightSample("b", 90_000, 79.5, "withings")),

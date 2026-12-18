@@ -62,6 +62,42 @@ class SyncEngine(
         return SyncResult(fresh, message)
     }
 
+    /**
+     * Lähettää tiedostosta tuodut punnitukset Garminiin [CHUNK] kappaleen erissä.
+     * Jo aiemmin tuodut ja punnitukset, jotka ovat alle 5 minuutin päässä jostain
+     * [alreadyInGarmin]-ajasta, ohitetaan.
+     */
+    fun uploadImported(
+        measurements: List<BodyMeasurement>,
+        alreadyInGarmin: Collection<Long> = emptyList(),
+        log: (String) -> Unit = {},
+    ): Int {
+        if (settings.garminOAuth1 == null) error("Garmin-tiliä ei ole yhdistetty")
+        val pending = pendingImports(measurements, alreadyInGarmin)
+        val now = clock()
+        var done = 0
+        for ((index, chunk) in pending.chunked(CHUNK).withIndex()) {
+            uploadWithRetry("withings_import_${now}_$index.fit", encoder.encode(chunk, now), now)
+            settings.importedTimestamps = settings.importedTimestamps + chunk.map { it.timestamp }
+            done += chunk.size
+            log("Lähetetty $done / ${pending.size}")
+        }
+        val message = "${format(now)}: vanhoja punnituksia lähetetty Garminiin $done kpl"
+        settings.lastResult = message
+        return done
+    }
+
+    /** Ne tuodut punnitukset, joita ei ole vielä lähetetty. */
+    fun pendingImports(measurements: List<BodyMeasurement>, alreadyInGarmin: Collection<Long>): List<BodyMeasurement> {
+        val imported = settings.importedTimestamps
+        val existing = alreadyInGarmin.sorted()
+        return measurements
+            .filter { it.timestamp !in imported }
+            .filter { m -> existing.none { kotlin.math.abs(it - m.timestamp) <= DUPLICATE_WINDOW_SEC } }
+            .distinctBy { it.timestamp }
+            .sortedBy { it.timestamp }
+    }
+
     private fun garminAccessToken(now: Long, forceNew: Boolean): String {
         val cached = settings.garminOAuth2
         if (!forceNew && cached != null && cached.expiresAt - 120 > now) return cached.accessToken
@@ -84,6 +120,8 @@ class SyncEngine(
 
     companion object {
         private const val LOOKBACK_SEC = 3 * 86_400L
+        private const val DUPLICATE_WINDOW_SEC = 300L
+        private const val CHUNK = 100
 
         /** Esim. "82.3 kg, rasva 21.4 %". */
         fun describe(m: BodyMeasurement): String {

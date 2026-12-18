@@ -72,6 +72,11 @@ class Settings(private val kv: KeyValueStore) {
         get() = kv.get("synced_ids")?.split("\n")?.filter { it.isNotBlank() } ?: emptyList()
         set(v) = kv.put("synced_ids", v.takeLast(MAX_SYNCED_IDS).joinToString("\n"))
 
+    /** Tiedostosta tuotujen ja Garminiin lähetettyjen punnitusten ajat (Unix s). */
+    var importedTimestamps: Set<Long>
+        get() = kv.get("imported_ts")?.split(",")?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet()
+        set(v) = kv.put("imported_ts", v.sorted().joinToString(","))
+
     var lastResult: String?
         get() = kv.get("last_result")
         set(v) = kv.put("last_result", v)

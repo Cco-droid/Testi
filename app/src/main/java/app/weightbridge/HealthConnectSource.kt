@@ -39,6 +39,15 @@ class HealthConnectSource(private val context: Context) : MeasurementSource {
         return MeasurementMerger.merge(weights, fats)
     }
 
+    /**
+     * Kaikkien Terveysyhteyden painojen ajat (myös Garminin omat): näitä ei tuoda
+     * tiedostosta uudelleen, koska ne ovat jo Garminissa.
+     */
+    suspend fun allWeightTimestamps(): List<Long> {
+        val client = HealthConnectClient.getOrCreate(context)
+        return readAll(client, WeightRecord::class, TimeRangeFilter.after(Instant.EPOCH)).map { it.time.epochSecond }
+    }
+
     /** Viimeisin punnitus, näytetään käyttäjälle tarkistukseksi. */
     suspend fun latest(): BodyMeasurement? =
         fetchSuspend(Instant.now().epochSecond - 365L * 86_400).maxByOrNull { it.timestamp }
