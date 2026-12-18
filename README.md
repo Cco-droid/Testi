@@ -1,72 +1,59 @@
 # WeightBridge – Withings → Garmin Connect
 
-Android-sovellus, joka hakee punnitukset Withingsistä ja lähettää ne Garmin Connectiin.
-Mukana siirtyvät **paino**, **rasvaprosentti** ja, jos vaa'assa on ne, myös lihasmassa, luumassa,
-nesteprosentti ja viskeraalirasva. Jos annat pituutesi, sovellus laskee myös BMI:n.
+Android-sovellus, joka siirtää **painon** ja **rasvaprosentin** Withings-vaa'alta Garmin Connectiin.
+Ohjelmointitaitoja tai Withings-kehittäjätiliä ei tarvita.
+
+## Lataa
+
+📥 **https://github.com/Cco-droid/Testi/releases/latest/download/WeightBridge.apk**
+
+Avaa linkki puhelimen selaimessa → avaa ladattu tiedosto → salli asennus tästä lähteestä → **Asenna**.
+(Jos Play Protect varoittaa: *Lisätietoja* → *Asenna silti*.)
+
+## Käyttöönotto (kerran)
+
+Sovellus opastaa vaiheet näytöllä:
+
+1. **Anna lupa** – sovellus saa lukea painon ja rasvaprosentin Terveysyhteydestä (Health Connect).
+2. **Withings → Terveysyhteys** – Withings-sovelluksessa: Profiili → Asetukset →
+   Kumppanisovellukset / Yhdistetyt sovellukset → Health Connect → salli paino ja rasvaprosentti.
+   Kun yhteys toimii, sovellus näyttää viimeisimmän punnituksesi.
+3. **Kirjaudu Garminiin** – samoilla tunnuksilla kuin Garmin Connect -sovellukseen.
+
+Tämän jälkeen punnitukset siirtyvät itsestään: aina kun avaat sovelluksen ja taustalla noin
+6 tunnin välein (jos puhelin sallii taustalukemisen).
 
 ## Miten se toimii
 
-1. **Withings**: virallinen [Withings Public API](https://developer.withings.com/) (OAuth2, `Measure - Getmeas`).
-2. Mittauksista tehdään **FIT-tiedosto** (tyyppi *weight*, `weight_scale`-viestit), samanlainen kuin
-   Garminin oma Index-vaaka tuottaa.
-3. **Garmin Connect**: tiedosto ladataan Garmin Connectin upload-palveluun. Garmin ei tarjoa
-   kuluttajille virallista rajapintaa painon kirjoittamiseen, joten sovellus käyttää samaa
-   epävirallista rajapintaa kuin Garminin mobiilisovellus (toteutus seuraa avoimen lähdekoodin
-   [garth](https://github.com/matin/garth)-kirjastoa, jota myös esim. `withings-sync` käyttää).
+```
+Withings-vaaka → Withings-sovellus → Terveysyhteys → WeightBridge → Garmin Connect
+```
 
-> ⚠️ Garmin-yhteys on epävirallinen: Garmin voi muuttaa kirjautumista tai rajapintaa milloin
-> tahansa, jolloin sovellus lakkaa toimimasta, kunnes se päivitetään. Käyttö on omalla vastuulla.
+- Withings-sovellus kirjoittaa punnitukset Googlen Terveysyhteyteen (Health Connect).
+- WeightBridge lukee ne sieltä ja tekee FIT-tiedoston (sama muoto kuin Garminin omalla Index-vaa'alla).
+- Tiedosto ladataan Garmin Connectiin. Garmin ei tarjoa kuluttajille virallista rajapintaa painon
+  kirjoittamiseen, joten sovellus käyttää samaa epävirallista rajapintaa kuin Garminin
+  mobiilisovellus (toteutus seuraa avoimen lähdekoodin [garth](https://github.com/matin/garth)-kirjastoa).
 
-Garmin-salasanaa ei tallenneta: kirjautuminen tehdään Garminin omalla kirjautumissivulla
-(toimii myös kaksivaiheisen tunnistautumisen kanssa), ja sovellus tallentaa vain tokenit
-sovelluksen yksityiseen tallennustilaan.
+> ⚠️ Garmin-yhteys on epävirallinen: Garmin voi muuttaa sitä milloin tahansa, jolloin siirto
+> lakkaa toimimasta, kunnes sovellus päivitetään.
 
-## Käyttöönotto
+Garmin-salasanaa ei tallenneta: kirjautuminen tehdään Garminin omalla kirjautumissivulla, ja
+sovellus säilyttää vain kirjautumistunnisteen puhelimessa. Garminin itse Terveysyhteyteen
+kirjoittamia painoja ei lähetetä takaisin Garminiin.
 
-### 1. Luo Withings-kehittäjäsovellus
-
-1. Kirjaudu osoitteessa <https://developer.withings.com/> → *Developer Dashboard* → luo uusi
-   sovellus (*Public API integration*).
-2. **Callback URL**: oletus sovelluksessa on `https://localhost/weightbridge`. Sovellus nappaa
-   uudelleenohjauksen itse, joten osoitteen ei tarvitse oikeasti vastata. Jos Withings ei hyväksy
-   osoitetta, käytä mitä tahansa omaa https-osoitetta (esim. GitHub Pages -sivua) ja kirjoita sama
-   osoite sovellukseen.
-3. Kopioi **Client ID** ja **Client Secret**.
-
-### 2. Asenna sovellus
-
-APK käännetään automaattisesti GitHub Actionsissa: avaa repon *Actions*-välilehti → viimeisin
-*Android build* → lataa artefakti `weightbridge-debug-apk` ja asenna se puhelimeen
-(salli asennus tuntemattomista lähteistä).
-
-Vaihtoehtoisesti avaa projekti Android Studiossa ja aja `app`.
-
-### 3. Yhdistä tilit sovelluksessa
-
-1. Syötä Client ID, Client Secret ja Callback URL → **Yhdistä Withings** → kirjaudu ja hyväksy.
-2. **Kirjaudu Garminiin** → kirjaudu Garmin-tunnuksillasi.
-3. Halutessasi: pituus (BMI), kuinka monen päivän historia haetaan ensimmäisellä kerralla
-   (oletus 30) ja automaattinen synkronointi 6 tunnin välein.
-4. **Synkronoi nyt**.
-
-Sovellus muistaa jo lähetetyt mittaukset, joten samaa punnitusta ei lähetetä kahdesti.
-*Nollaa synkronointihistoria* hakee historian uudelleen (Garmin voi tällöin saada tuplia).
-
-## Projektin rakenne
+## Kehittäjille
 
 | Moduuli | Sisältö |
 |---|---|
-| `core/` | Puhdas Kotlin/JVM: Withings-asiakas, Garmin-asiakas + OAuth1-allekirjoitus, FIT-kirjoitin, synkronointilogiikka ja testit |
-| `app/` | Android-käyttöliittymä (Jetpack Compose), kirjautumis-WebViewit, WorkManager-taustasynkronointi |
-
-Testit (ei vaadi Android SDK:ta):
+| `core/` | Puhdas Kotlin/JVM: Garmin-asiakas + OAuth1-allekirjoitus, FIT-kirjoitin, synkronointilogiikka, testit |
+| `app/` | Android-käyttöliittymä (Compose), Health Connect -lukija, Garmin-kirjautuminen, WorkManager |
 
 ```sh
-./gradlew :core:test
+./gradlew :core:test            # testit, ei vaadi Android SDK:ta
+./gradlew :app:assembleRelease  # APK, vaatii Android SDK:n
 ```
 
-APK (vaatii Android SDK:n, `ANDROID_HOME` tai `local.properties`):
-
-```sh
-./gradlew :app:assembleDebug
-```
+Jokainen push kääntää APK:n GitHub Actionsissa ja päivittää julkaisun `latest`.
+APK allekirjoitetaan repossa olevalla avaimella (`app/signing/`), jotta päivitykset asentuvat
+vanhan version päälle. Avain on tarkoitettu vain henkilökohtaiseen käyttöön.

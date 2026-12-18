@@ -11,9 +11,9 @@ class FitWeightEncoderTest {
     fun producesValidHeaderAndCrc() {
         val bytes = FitWeightEncoder().encode(
             listOf(
-                BodyMeasurement(1, 1_765_000_000, 82.35, fatPercent = 21.4, muscleMassKg = 61.2,
+                BodyMeasurement("1", 1_765_000_000, 82.35, fatPercent = 21.4, muscleMassKg = 61.2,
                     boneMassKg = 3.1, hydrationPercent = 55.5, visceralFatRating = 7, bmi = 25.4),
-                BodyMeasurement(2, 1_765_090_000, 82.0),
+                BodyMeasurement("2", 1_765_090_000, 82.0),
             ),
             createdAt = 1_765_100_000,
         )

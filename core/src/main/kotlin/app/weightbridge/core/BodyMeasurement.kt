@@ -3,11 +3,11 @@ package app.weightbridge.core
 /**
  * Yksi punnitus. Kaikki kentät paitsi paino ovat valinnaisia.
  *
- * @param id Withingsin mittausryhmän tunniste (grpid), käytetään tuplien estämiseen.
+ * @param id Lähteen tunniste mittaukselle, käytetään tuplien estämiseen.
  * @param timestamp Unix-aika sekunteina.
  */
 data class BodyMeasurement(
-    val id: Long,
+    val id: String,
     val timestamp: Long,
     val weightKg: Double,
     val fatPercent: Double? = null,

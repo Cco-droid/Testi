@@ -16,9 +16,24 @@ android {
         versionName = "1.0"
     }
 
+    // Kiinteä allekirjoitusavain, jotta uudet versiot asentuvat vanhan päälle.
+    // (Henkilökohtaiseen käyttöön; ei Play Storeen.)
+    signingConfigs {
+        create("shared") {
+            storeFile = file("signing/weightbridge.keystore")
+            storePassword = "weightbridge"
+            keyAlias = "weightbridge"
+            keyPassword = "weightbridge"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("shared")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("shared")
         }
     }
     compileOptions {
@@ -39,6 +54,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.health.connect:connect-client:1.1.0")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")

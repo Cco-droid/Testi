@@ -10,7 +10,6 @@ import app.weightbridge.core.garmin.GarminClient
 import app.weightbridge.core.sync.KeyValueStore
 import app.weightbridge.core.sync.Settings
 import app.weightbridge.core.sync.SyncEngine
-import app.weightbridge.core.withings.WithingsClient
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -32,12 +31,11 @@ object AppGraph {
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
     }
-    val withings by lazy { WithingsClient(http) }
     val garmin by lazy { GarminClient(http) }
 
     fun settings(context: Context) = Settings(PrefsStore(context))
 
-    fun engine(context: Context) = SyncEngine(settings(context), withings, garmin)
+    fun engine(context: Context) = SyncEngine(settings(context), HealthConnectSource(context.applicationContext), garmin)
 
     fun applySchedule(context: Context) {
         val wm = WorkManager.getInstance(context)
@@ -45,7 +43,7 @@ object AppGraph {
             val request = PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
+            wm.enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
         } else {
             wm.cancelUniqueWork(WORK_NAME)
         }

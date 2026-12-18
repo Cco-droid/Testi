@@ -1,0 +1,81 @@
+package app.weightbridge
+
+import android.content.Context
+import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.WeightRecord
+import androidx.health.connect.client.request.ReadRecordsRequest
+import androidx.health.connect.client.time.TimeRangeFilter
+import app.weightbridge.core.BodyMeasurement
+import app.weightbridge.core.FatSample
+import app.weightbridge.core.MeasurementMerger
+import app.weightbridge.core.MeasurementSource
+import app.weightbridge.core.WeightSample
+import kotlinx.coroutines.runBlocking
+import java.time.Instant
+import kotlin.reflect.KClass
+
+/**
+ * Lukee painon ja rasvaprosentin Health Connectista (Terveysyhteys). Withings-sovellus
+ * kirjoittaa ne sinne, kun Health Connect -yhteys on Withings-sovelluksessa päällä.
+ */
+class HealthConnectSource(private val context: Context) : MeasurementSource {
+
+    override fun fetch(since: Long): List<BodyMeasurement> = runBlocking { fetchSuspend(since) }
+
+    suspend fun fetchSuspend(since: Long): List<BodyMeasurement> {
+        val client = HealthConnectClient.getOrCreate(context)
+        val filter = TimeRangeFilter.after(Instant.ofEpochSecond(since))
+        val weights = readAll(client, WeightRecord::class, filter)
+            .filter { it.metadata.dataOrigin.packageName !in IGNORED_ORIGINS }
+            .map {
+                WeightSample(it.metadata.id, it.time.epochSecond, it.weight.inKilograms, it.metadata.dataOrigin.packageName)
+            }
+        val fats = readAll(client, BodyFatRecord::class, filter)
+            .filter { it.metadata.dataOrigin.packageName !in IGNORED_ORIGINS }
+            .map { FatSample(it.time.epochSecond, it.percentage.value, it.metadata.dataOrigin.packageName) }
+        return MeasurementMerger.merge(weights, fats)
+    }
+
+    /** Viimeisin punnitus, näytetään käyttäjälle tarkistukseksi. */
+    suspend fun latest(): BodyMeasurement? =
+        fetchSuspend(Instant.now().epochSecond - 60L * 86_400).maxByOrNull { it.timestamp }
+
+    private suspend fun <T : Record> readAll(
+        client: HealthConnectClient,
+        type: KClass<T>,
+        filter: TimeRangeFilter,
+    ): List<T> {
+        val out = mutableListOf<T>()
+        var token: String? = null
+        do {
+            val response = client.readRecords(ReadRecordsRequest(type, filter, pageToken = token))
+            out += response.records
+            token = response.pageToken
+        } while (!token.isNullOrEmpty())
+        return out
+    }
+
+    companion object {
+        /** Garminin omia painoja ei lähetetä takaisin Garminiin (estää silmukan). */
+        private val IGNORED_ORIGINS = setOf("com.garmin.android.apps.connectmobile")
+
+        const val WITHINGS_PACKAGE = "com.withings.wiscale2"
+        const val HEALTH_CONNECT_PACKAGE = "com.google.android.apps.healthdata"
+
+        val READ_PERMISSIONS = setOf(
+            HealthPermission.getReadPermission(WeightRecord::class),
+            HealthPermission.getReadPermission(BodyFatRecord::class),
+        )
+        const val BACKGROUND_PERMISSION = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+        val ALL_PERMISSIONS = READ_PERMISSIONS + BACKGROUND_PERMISSION
+
+        fun isAvailable(context: Context): Boolean =
+            HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE
+
+        suspend fun grantedPermissions(context: Context): Set<String> =
+            HealthConnectClient.getOrCreate(context).permissionController.getGrantedPermissions()
+    }
+}

@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,8 +19,23 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
       - name: Testit ja APK
-        run: ./gradlew :core:test :app:assembleDebug --stacktrace
+        run: ./gradlew :core:test :app:assembleRelease --stacktrace
+      - name: Nimeä APK
+        run: cp app/build/outputs/apk/release/app-release.apk WeightBridge.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: weightbridge-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: WeightBridge-apk
+          path: WeightBridge.apk
+      # Julkaistaan APK suoraan ladattavaksi:
+      # https://github.com/<omistaja>/<repo>/releases/latest/download/WeightBridge.apk
+      - name: Julkaise
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest WeightBridge.apk \
+            --target "$GITHUB_SHA" \
+            --title "WeightBridge (uusin)" \
+            --notes "Lataa WeightBridge.apk puhelimeen ja asenna. Käännetty: $(git log -1 --format=%cd --date=format:'%d.%m.%Y %H:%M')" \
+            --latest

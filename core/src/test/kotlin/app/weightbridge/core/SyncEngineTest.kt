@@ -5,9 +5,6 @@ import app.weightbridge.core.garmin.GarminOAuth1
 import app.weightbridge.core.sync.InMemoryStore
 import app.weightbridge.core.sync.Settings
 import app.weightbridge.core.sync.SyncEngine
-import app.weightbridge.core.withings.WithingsClient
-import app.weightbridge.core.withings.WithingsCredentials
-import app.weightbridge.core.withings.WithingsTokens
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -15,6 +12,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SyncEngineTest {
@@ -26,13 +24,6 @@ class SyncEngineTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path!!
                 return when {
-                    path.startsWith("/v2/oauth2") -> MockResponse().setBody(
-                        """{"status":0,"body":{"userid":"1","access_token":"newA","refresh_token":"newR","expires_in":10800}}"""
-                    )
-                    path.startsWith("/measure") -> MockResponse().setBody(
-                        """{"status":0,"body":{"more":0,"offset":0,"measuregrps":[
-                           {"grpid":5,"date":1765000000,"category":1,"measures":[{"value":80000,"type":1,"unit":-3},{"value":200,"type":6,"unit":-1}]}]}}"""
-                    )
                     path.startsWith("/consumer") -> MockResponse().setBody("""{"consumer_key":"ck","consumer_secret":"cs"}""")
                     path.startsWith("/oauth-service/oauth/exchange") -> {
                         assertTrue(request.getHeader("Authorization")!!.startsWith("OAuth "))
@@ -47,29 +38,36 @@ class SyncEngineTest {
             }
         }
         server.start()
-        val http = OkHttpClient()
-        val settings = Settings(InMemoryStore()).apply {
-            withingsCredentials = WithingsCredentials("id", "secret", "https://localhost/cb")
-            withingsTokens = WithingsTokens("oldA", "oldR", expiresAt = 0, userId = "1") // vanhentunut
-            garminOAuth1 = GarminOAuth1("t", "s", null)
+        val settings = Settings(InMemoryStore()).apply { garminOAuth1 = GarminOAuth1("t", "s", null) }
+        var since = -1L
+        val source = MeasurementSource { s ->
+            since = s
+            listOf(BodyMeasurement("hc-1", 1_765_000_000, 80.0, fatPercent = 20.0))
         }
-        val engine = SyncEngine(
-            settings,
-            WithingsClient(http, server.url("/authorize"), server.url("/")),
-            GarminClient(http, server.url("/"), server.url("/consumer")),
-            clock = { 1_765_100_000 },
-        )
+        val now = 1_765_100_000L
+        val engine = SyncEngine(settings, source, GarminClient(OkHttpClient(), server.url("/"), server.url("/consumer")), clock = { now })
+
         val r1 = engine.run()
+        assertEquals(now - 30 * 86_400L, since)
         assertEquals(1, r1.uploaded.size)
-        assertEquals(20.0, r1.uploaded[0].fatPercent!!, 1e-9)
-        assertEquals("newR", settings.withingsTokens!!.refreshToken)
         assertEquals(1, uploads.size)
         assertEquals("Bearer g2", uploads[0].getHeader("Authorization"))
 
         val r2 = engine.run()
+        assertEquals(now - 3 * 86_400L, since)
         assertEquals(0, r2.uploaded.size)
         assertEquals(1, uploads.size)
         server.shutdown()
+    }
+
+    @Test
+    fun mergesWeightAndFat() {
+        val merged = MeasurementMerger.merge(
+            listOf(WeightSample("a", 1000, 80.0, "withings"), WeightSample("b", 90_000, 79.5, "withings")),
+            listOf(FatSample(1003, 22.0, "other"), FatSample(1001, 21.0, "withings"), FatSample(5000, 30.0, "withings")),
+        )
+        assertEquals(21.0, merged[0].fatPercent)
+        assertNull(merged[1].fatPercent)
     }
 
     @Test
