@@ -27,10 +27,15 @@ class SyncEngine(
 
         // Katsotaan muutama päivä taaksepäin, koska Withings voi viedä mittauksen
         // Health Connectiin myöhässä. Tuplat estetään tunnisteiden avulla.
-        val since = settings.lastSyncTime?.let { it - LOOKBACK_SEC }
-            ?: (now - settings.initialHistoryDays * 86_400L)
-        val all = source.fetch(since)
         val synced = settings.syncedIds.toSet()
+        val lastSync = settings.lastSyncTime
+        // Kunnes ensimmäinen punnitus on lähetetty, haetaan aina koko alkuhistoria.
+        val since = if (lastSync == null || synced.isEmpty()) {
+            now - settings.initialHistoryDays * 86_400L
+        } else {
+            lastSync - LOOKBACK_SEC
+        }
+        val all = source.fetch(since)
         val fresh = all.filter { it.id !in synced }.distinctBy { it.id }.sortedBy { it.timestamp }
         log("Löytyi ${all.size} punnitusta, joista uusia ${fresh.size}")
 
@@ -40,9 +45,13 @@ class SyncEngine(
             if (result == UploadResult.DUPLICATE) log("Garmin: tiedosto oli jo ladattu")
             settings.syncedIds = settings.syncedIds + fresh.map { it.id }
         }
-        settings.lastSyncTime = now
+        // Aikaleimaa ei siirretä eteenpäin ennen kuin lähteestä on löytynyt jotain: muuten
+        // ensimmäiset, myöhässä saapuvat punnitukset jäisivät hakuikkunan ulkopuolelle.
+        if (all.isNotEmpty()) settings.lastSyncTime = now
 
-        val message = if (fresh.isEmpty()) {
+        val message = if (all.isEmpty()) {
+            "${format(now)}: Terveysyhteydestä ei löytynyt punnituksia"
+        } else if (fresh.isEmpty()) {
             "${format(now)}: ei uusia punnituksia"
         } else {
             val last = fresh.last()

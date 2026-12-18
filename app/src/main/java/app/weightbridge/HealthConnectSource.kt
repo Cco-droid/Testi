@@ -41,7 +41,62 @@ class HealthConnectSource(private val context: Context) : MeasurementSource {
 
     /** Viimeisin punnitus, näytetään käyttäjälle tarkistukseksi. */
     suspend fun latest(): BodyMeasurement? =
-        fetchSuspend(Instant.now().epochSecond - 60L * 86_400).maxByOrNull { it.timestamp }
+        fetchSuspend(Instant.now().epochSecond - 365L * 86_400).maxByOrNull { it.timestamp }
+
+    /**
+     * Vianmääritys: mitä Terveysyhteydessä on viimeisen vuoden ajalta, ryhmiteltynä
+     * sovelluksen mukaan, joka tiedot on kirjoittanut.
+     */
+    suspend fun diagnose(): String = buildString {
+        val client = HealthConnectClient.getOrCreate(context)
+        val granted = runCatching { client.permissionController.getGrantedPermissions() }
+            .getOrElse { return@buildString append("Lupien tarkistus epäonnistui: ${it.message}") }
+        appendLine("Luvat:")
+        appendLine("  paino: " + yesNo(HealthPermission.getReadPermission(WeightRecord::class) in granted))
+        appendLine("  rasvaprosentti: " + yesNo(HealthPermission.getReadPermission(BodyFatRecord::class) in granted))
+        appendLine("  vanhat tiedot: " + yesNo(HISTORY_PERMISSION in granted))
+        appendLine("  taustalukeminen: " + yesNo(BACKGROUND_PERMISSION in granted))
+
+        val filter = TimeRangeFilter.after(Instant.now().minusSeconds(365L * 86_400))
+        try {
+            val weights = readAll(client, WeightRecord::class, filter)
+            val fats = readAll(client, BodyFatRecord::class, filter)
+            appendLine()
+            appendLine("Painoja Terveysyhteydessä (viim. 12 kk): ${weights.size}")
+            weights.groupBy { it.metadata.dataOrigin.packageName }.forEach { (pkg, list) ->
+                val last = list.maxBy { it.time }
+                val ignored = if (pkg in IGNORED_ORIGINS) " (ohitetaan)" else ""
+                appendLine("  ${appName(pkg)}$ignored: ${list.size} kpl, viimeisin ${formatDate(last.time)} " +
+                    "%.1f kg".format(last.weight.inKilograms))
+            }
+            appendLine("Rasvaprosentteja: ${fats.size}")
+            fats.groupBy { it.metadata.dataOrigin.packageName }.forEach { (pkg, list) ->
+                appendLine("  ${appName(pkg)}: ${list.size} kpl, viimeisin ${formatDate(list.maxBy { it.time }.time)}")
+            }
+            if (weights.none { it.metadata.dataOrigin.packageName == WITHINGS_PACKAGE }) {
+                appendLine()
+                appendLine("Withings ei ole kirjoittanut painoja Terveysyhteyteen.")
+            }
+        } catch (e: Exception) {
+            appendLine()
+            appendLine("Lukeminen epäonnistui: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }.trim()
+
+    private fun yesNo(b: Boolean) = if (b) "kyllä" else "EI"
+
+    private fun formatDate(t: Instant) =
+        java.time.format.DateTimeFormatter.ofPattern("d.M.yyyy").withZone(java.time.ZoneId.systemDefault()).format(t)
+
+    private fun appName(pkg: String): String = when (pkg) {
+        WITHINGS_PACKAGE -> "Withings"
+        "com.garmin.android.apps.connectmobile" -> "Garmin Connect"
+        "com.google.android.apps.fitness" -> "Google Fit"
+        "com.sec.android.app.shealth" -> "Samsung Health"
+        else -> runCatching {
+            context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+    }
 
     private suspend fun <T : Record> readAll(
         client: HealthConnectClient,
@@ -70,7 +125,9 @@ class HealthConnectSource(private val context: Context) : MeasurementSource {
             HealthPermission.getReadPermission(BodyFatRecord::class),
         )
         const val BACKGROUND_PERMISSION = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
-        val ALL_PERMISSIONS = READ_PERMISSIONS + BACKGROUND_PERMISSION
+        /** Ilman tätä Terveysyhteys antaa vain noin 30 päivää ennen luvan myöntämistä. */
+        const val HISTORY_PERMISSION = HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+        val ALL_PERMISSIONS = READ_PERMISSIONS + BACKGROUND_PERMISSION + HISTORY_PERMISSION
 
         fun isAvailable(context: Context): Boolean =
             HealthConnectClient.getSdkStatus(context) == HealthConnectClient.SDK_AVAILABLE

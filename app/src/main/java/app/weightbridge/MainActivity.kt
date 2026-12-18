@@ -77,6 +77,10 @@ class MainActivity : ComponentActivity() {
         val latest: BodyMeasurement? = null,
         val garmin: Boolean = false,
         val loaded: Boolean = false,
+        val missingExtraPermissions: Boolean = false,
+        val readError: String? = null,
+        val diagnostics: String? = null,
+        val checkedAt: String = "",
     )
 
     @Composable
@@ -88,6 +92,7 @@ class MainActivity : ComponentActivity() {
         var status by remember { mutableStateOf(settings.lastResult) }
         var autoSync by remember { mutableStateOf(settings.autoSync) }
         var showAdvanced by remember { mutableStateOf(false) }
+        var checking by remember { mutableStateOf(false) }
 
         fun syncNow() {
             if (running) return
@@ -106,18 +111,35 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(refreshKey) {
+            checking = true
             val s = withContext(Dispatchers.IO) {
                 val ctx = this@MainActivity
+                val checkedAt = DateTimeFormatter.ofPattern("HH:mm:ss").format(java.time.LocalTime.now())
                 if (!HealthConnectSource.isAvailable(ctx)) {
-                    UiState(hcAvailable = false, garmin = settings.garminOAuth1 != null, loaded = true)
+                    UiState(hcAvailable = false, garmin = settings.garminOAuth1 != null, loaded = true, checkedAt = checkedAt)
                 } else {
                     val granted = runCatching { HealthConnectSource.grantedPermissions(ctx) }.getOrDefault(emptySet())
                     val hasRead = granted.containsAll(HealthConnectSource.READ_PERMISSIONS)
-                    val latest = if (hasRead) runCatching { HealthConnectSource(ctx).latest() }.getOrNull() else null
-                    UiState(true, hasRead, latest, settings.garminOAuth1 != null, true)
+                    val source = HealthConnectSource(ctx)
+                    val latestResult = if (hasRead) runCatching { source.latest() } else Result.success(null)
+                    val latest = latestResult.getOrNull()
+                    // Vianmääritys näytetään, jos punnituksia ei löydy.
+                    val diagnostics = if (hasRead && latest == null) runCatching { source.diagnose() }.getOrNull() else null
+                    UiState(
+                        hcAvailable = true,
+                        hcPermission = hasRead,
+                        latest = latest,
+                        garmin = settings.garminOAuth1 != null,
+                        loaded = true,
+                        missingExtraPermissions = hasRead && !granted.containsAll(HealthConnectSource.ALL_PERMISSIONS),
+                        readError = latestResult.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" },
+                        diagnostics = diagnostics,
+                        checkedAt = checkedAt,
+                    )
                 }
             }
             state = s
+            checking = false
             status = settings.lastResult
             // Synkronoidaan automaattisesti aina kun sovellus avataan ja kaikki on valmista.
             val last = settings.lastSyncTime ?: 0
@@ -149,6 +171,12 @@ class MainActivity : ComponentActivity() {
                 if (!state.hcPermission) {
                     Text("Avautuvassa ikkunassa valitse \"Salli kaikki\".")
                     Button(onClick = { permissionLauncher.launch(HealthConnectSource.ALL_PERMISSIONS) }) { Text("Anna lupa") }
+                } else if (state.missingExtraPermissions) {
+                    Text("Suositus: salli myös vanhempien tietojen lukeminen ja lukeminen taustalla.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { permissionLauncher.launch(HealthConnectSource.ALL_PERMISSIONS) }) {
+                        Text("Anna lisäluvat")
+                    }
                 }
             }
 
@@ -156,16 +184,35 @@ class MainActivity : ComponentActivity() {
                 val latest = state.latest
                 if (latest != null) {
                     Text("Viimeisin punnitus ${formatTime(latest.timestamp)}: ${SyncEngine.describe(latest)}")
-                } else {
-                    Text("Punnituksia ei vielä löydy. Avaa Withings-sovellus ja kytke Terveysyhteys päälle:")
-                    Text("Profiili (alareuna) → Asetukset → Kumppanisovellukset / Yhdistetyt sovellukset → " +
-                        "Health Connect → salli paino ja rasvaprosentti.", fontWeight = FontWeight.Medium)
-                    Text("Valikkojen nimet voivat vaihdella sovellusversiosta riippuen. Punnitse itsesi tai odota hetki, " +
-                        "ja palaa sitten tähän sovellukseen.", style = MaterialTheme.typography.bodySmall)
+                } else if (state.hcPermission) {
+                    Text("Terveysyhteydestä ei löydy vielä punnituksia. Tarkista nämä:")
+                    Text("1. Withings-sovelluksessa: Profiili → Asetukset → Kumppanisovellukset / Yhdistetyt " +
+                        "sovellukset → Health Connect → yhteys päälle.", fontWeight = FontWeight.Medium)
+                    Text("2. Terveysyhteydessä Withingsillä pitää olla lupa KIRJOITTAA paino ja kehon rasva: " +
+                        "Avaa Terveysyhteys → Sovellusten käyttöoikeudet → Withings → salli kaikki.",
+                        fontWeight = FontWeight.Medium)
+                    Text("3. Withings vie yleensä vain uudet punnitukset. Punnitse itsesi, avaa Withings-sovellus " +
+                        "ja odota että punnitus näkyy siellä. Palaa sitten tänne.", fontWeight = FontWeight.Medium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { openApp(HealthConnectSource.WITHINGS_PACKAGE) }) { Text("Avaa Withings") }
-                        OutlinedButton(onClick = { refresh.intValue++ }) { Text("Tarkista uudelleen") }
+                        Button(onClick = { openHealthConnectSettings() }) { Text("Avaa Terveysyhteys") }
                     }
+                    OutlinedButton(onClick = { refresh.intValue++ }, enabled = !checking) {
+                        Text(if (checking) "Tarkistetaan…" else "Tarkista uudelleen")
+                    }
+                    if (state.checkedAt.isNotEmpty()) {
+                        Text("Tarkistettu klo ${state.checkedAt}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    state.readError?.let {
+                        Text("Virhe luettaessa: $it", color = MaterialTheme.colorScheme.error)
+                    }
+                    state.diagnostics?.let {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                            Text("Vianmääritys:\n$it", Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                } else {
+                    Text("Anna ensin lupa vaiheessa 1.")
                 }
             }
 
@@ -200,6 +247,17 @@ class MainActivity : ComponentActivity() {
                     OutlinedButton(onClick = { settings.logoutGarmin(); refresh.intValue++ }) { Text("Kirjaudu ulos Garminista") }
                 }
                 OutlinedButton(onClick = { openHealthConnectSettings() }) { Text("Terveysyhteyden asetukset") }
+                var diag by remember { mutableStateOf<String?>(null) }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        diag = "Haetaan…"
+                        diag = withContext(Dispatchers.IO) {
+                            runCatching { HealthConnectSource(this@MainActivity).diagnose() }
+                                .getOrElse { "Virhe: ${it.message}" }
+                        }
+                    }
+                }) { Text("Näytä vianmääritys") }
+                diag?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 OutlinedButton(onClick = {
                     settings.resetSyncHistory()
                     status = "Historia nollattu: seuraava siirto lähettää viimeisen 30 päivän punnitukset uudelleen."

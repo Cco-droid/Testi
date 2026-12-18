@@ -61,6 +61,15 @@ class SyncEngineTest {
     }
 
     @Test
+    fun emptySourceDoesNotAdvanceSyncTime() {
+        val settings = Settings(InMemoryStore()).apply { garminOAuth1 = GarminOAuth1("t", "s", null) }
+        val engine = SyncEngine(settings, { emptyList() }, GarminClient(OkHttpClient()), clock = { 1_765_100_000 })
+        val r = engine.run()
+        assertTrue(r.message.contains("ei löytynyt"))
+        assertNull(settings.lastSyncTime)
+    }
+
+    @Test
     fun mergesWeightAndFat() {
         val merged = MeasurementMerger.merge(
             listOf(WeightSample("a", 1000, 80.0, "withings"), WeightSample("b", 90_000, 79.5, "withings")),
