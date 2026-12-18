@@ -1,7 +1,9 @@
 package app.weightbridge.core.withings
 
 import app.weightbridge.core.BodyMeasurement
+import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
@@ -17,15 +19,23 @@ object WithingsExport {
 
     class ParseException(message: String) : Exception(message)
 
-    fun read(bytes: ByteArray, zone: ZoneId): List<BodyMeasurement> {
-        val isZip = bytes.size > 3 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
-        val csv = if (isZip) findWeightCsv(bytes) else bytes.toString(Charsets.UTF_8)
+    fun read(bytes: ByteArray, zone: ZoneId): List<BodyMeasurement> = read(ByteArrayInputStream(bytes), zone)
+
+    /** Lukee virrasta; zip-tiedostosta luetaan muistiin vain painotiedostot. */
+    fun read(input: InputStream, zone: ZoneId): List<BodyMeasurement> {
+        val buffered = BufferedInputStream(input)
+        buffered.mark(4)
+        val b0 = buffered.read()
+        val b1 = buffered.read()
+        buffered.reset()
+        val isZip = b0 == 'P'.code && b1 == 'K'.code
+        val csv = if (isZip) findWeightCsv(buffered) else buffered.readBytes().toString(Charsets.UTF_8)
         return parseCsv(csv, zone)
     }
 
-    private fun findWeightCsv(zip: ByteArray): String {
+    private fun findWeightCsv(zip: InputStream): String {
         val candidates = mutableMapOf<String, String>()
-        ZipInputStream(ByteArrayInputStream(zip)).use { zis ->
+        ZipInputStream(zip).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
                 val name = entry.name.substringAfterLast('/').lowercase()

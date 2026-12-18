@@ -24,9 +24,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.weightbridge.core.BodyMeasurement
 import app.weightbridge.core.withings.WithingsExport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -48,23 +52,11 @@ fun ImportSection(context: Context, pickedFile: Uri?, onPickFile: () -> Unit, on
 
     LaunchedEffect(pickedFile) {
         val uri = pickedFile ?: return@LaunchedEffect
-        onFileHandled()
         state = ImportState.Reading
-        state = withContext(Dispatchers.IO) {
-            try {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: return@withContext ImportState.Failed("Tiedostoa ei voitu avata")
-                val all = WithingsExport.read(bytes, ZoneId.systemDefault())
-                if (all.isEmpty()) return@withContext ImportState.Failed("Tiedostosta ei löytynyt punnituksia")
-                val inGarmin = runCatching { HealthConnectSource(context).allWeightTimestamps() }.getOrDefault(emptyList())
-                val pending = AppGraph.engine(context).pendingImports(all, inGarmin)
-                ImportState.Ready(all.size, pending, inGarmin)
-            } catch (e: WithingsExport.ParseException) {
-                ImportState.Failed(e.message ?: "Tiedostoa ei voitu lukea")
-            } catch (e: Exception) {
-                ImportState.Failed("Tiedostoa ei voitu lukea: ${e.message}")
-            }
-        }
+        // Luetaan erillisessä korutiinissa: valinnan nollaaminen (onFileHandled) peruuttaa
+        // tämän LaunchedEffectin, mutta ei lukemista.
+        scope.launch { state = readFile(context, uri) }
+        onFileHandled()
     }
 
     Card(Modifier.fillMaxWidth()) {
@@ -122,6 +114,31 @@ fun ImportSection(context: Context, pickedFile: Uri?, onPickFile: () -> Unit, on
                 is ImportState.Sending -> Text(s.progress)
             }
         }
+    }
+}
+
+private suspend fun readFile(context: Context, uri: Uri): ImportState = withContext(Dispatchers.IO) {
+    try {
+        withTimeout(120_000) {
+            val all = context.contentResolver.openInputStream(uri)?.use { WithingsExport.read(it, ZoneId.systemDefault()) }
+                ?: return@withTimeout ImportState.Failed("Tiedostoa ei voitu avata")
+            if (all.isEmpty()) return@withTimeout ImportState.Failed("Tiedostosta ei löytynyt punnituksia")
+            val inGarmin = withTimeoutOrNull(30_000) {
+                runCatching { HealthConnectSource(context).allWeightTimestamps() }.getOrNull()
+            } ?: emptyList()
+            val pending = AppGraph.engine(context).pendingImports(all, inGarmin)
+            ImportState.Ready(all.size, pending, inGarmin)
+        }
+    } catch (e: TimeoutCancellationException) {
+        ImportState.Failed("Tiedoston lukeminen kesti liian kauan. Kokeile uudelleen.")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: WithingsExport.ParseException) {
+        ImportState.Failed(e.message ?: "Tiedostoa ei voitu lukea")
+    } catch (e: OutOfMemoryError) {
+        ImportState.Failed("Tiedosto on liian suuri luettavaksi")
+    } catch (e: Exception) {
+        ImportState.Failed("Tiedostoa ei voitu lukea: ${e.message ?: e.javaClass.simpleName}")
     }
 }
 
