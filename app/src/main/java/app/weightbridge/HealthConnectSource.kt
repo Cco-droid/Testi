@@ -50,7 +50,10 @@ class HealthConnectSource(private val context: Context) : MeasurementSource {
     suspend fun diagnose(): String = buildString {
         val client = HealthConnectClient.getOrCreate(context)
         val granted = runCatching { client.permissionController.getGrantedPermissions() }
-            .getOrElse { return@buildString append("Lupien tarkistus epäonnistui: ${it.message}") }
+            .getOrElse {
+                append("Lupien tarkistus epäonnistui: ${it.message}")
+                return@buildString
+            }
         appendLine("Luvat:")
         appendLine("  paino: " + yesNo(HealthPermission.getReadPermission(WeightRecord::class) in granted))
         appendLine("  rasvaprosentti: " + yesNo(HealthPermission.getReadPermission(BodyFatRecord::class) in granted))
